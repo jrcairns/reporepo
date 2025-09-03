@@ -1,10 +1,10 @@
 "use client";
 import { useEffect } from "react";
-
-const CLIENT_ID = process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID!;
-const REDIRECT_URI = "http://localhost:3000/callback";
+import { useRouter } from "next/navigation";
 
 export default function Callback() {
+    const router = useRouter();
+
     useEffect(() => {
         const url = new URL(window.location.href);
         const code = url.searchParams.get("code");
@@ -23,12 +23,13 @@ export default function Callback() {
             });
 
             const data = await res.json();
+
             if (data.access_token) {
                 localStorage.setItem("gh_token", data.access_token);
-                window.location.href = "/";
+                router.push("/");
             }
         })();
-    }, []);
+    }, [router]);
 
     return <p className="p-6">Finishing login...</p>;
 }
