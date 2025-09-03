@@ -59,7 +59,6 @@ export class GitHubService {
             throw new Error("No PKCE verifier found");
         }
 
-        // Exchange the authorization code for an access token via our API route
         const response = await fetch("/api/auth/github", {
             method: "POST",
             headers: {
@@ -127,7 +126,7 @@ export class GitHubService {
             }
 
             if (hasMorePages) {
-                await new Promise(resolve => setTimeout(resolve, 100));
+                await new Promise(resolve => setTimeout(resolve, 200));
             }
         }
 
