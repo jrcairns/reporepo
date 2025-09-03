@@ -1,103 +1,122 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect, useState } from "react";
+import { generateCodeVerifier, generateCodeChallenge } from "@/lib/pkce";
+import { deleteRepos } from "@/lib/delete";
+
+const CLIENT_ID = process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID!;
+const REDIRECT_URI = "http://localhost:3000/callback";
+
+type Repository = {
+  id: number;
+  full_name: string;
+  stargazers_count: number;
+  forks_count: number;
+  watchers_count: number;
+  pushed_at: string;
+  updated_at: string;
+  language: string;
+  archived: boolean;
+  private: boolean;
+  html_url: string;
+}
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const [token, setToken] = useState<string | null>(null);
+  const [repos, setRepos] = useState<any[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [progress, setProgress] = useState<{ done: number; total: number; last?: string } | null>(
+    null
+  );
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
-        </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+  // load token from localStorage
+  useEffect(() => {
+    const t = localStorage.getItem("gh_token");
+    if (t) setToken(t);
+  }, []);
+
+  const login = async () => {
+    const verifier = generateCodeVerifier();
+    const challenge = await generateCodeChallenge(verifier);
+    localStorage.setItem("pkce_verifier", verifier);
+
+    const url =
+      `https://github.com/login/oauth/authorize?` +
+      `client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(
+        REDIRECT_URI
+      )}&scope=delete_repo%20repo&response_type=code&code_challenge=${challenge}&code_challenge_method=S256`;
+
+    window.location.href = url;
+  };
+
+  const fetchRepos = async () => {
+    if (!token) return;
+    const res = await fetch("https://api.github.com/user/repos?affiliation=owner&per_page=100", {
+      headers: { Authorization: `token ${token}` },
+    });
+    const data = await res.json();
+    console.log(data)
+    setRepos(data);
+  };
+
+  const toggleSelect = (repo: string) => {
+    setSelected((prev) =>
+      prev.includes(repo) ? prev.filter((r) => r !== repo) : [...prev, repo]
+    );
+  };
+
+  const bulkDelete = async () => {
+    if (!token) return;
+    setProgress({ done: 0, total: selected.length });
+    await deleteRepos(selected, token, 5, (done, total, repo) =>
+      setProgress({ done, total, last: repo })
+    );
+    setSelected([]);
+    fetchRepos();
+  };
+
+  if (!token) {
+    return (
+      <div className="p-6">
+        <button onClick={login} className="bg-blue-600 text-white px-4 py-2 rounded">
+          Login with GitHub
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-6">
+      <button onClick={fetchRepos} className="bg-gray-200 px-4 py-2 rounded mb-4">
+        Load Repos
+      </button>
+
+      {repos.length > 0 && (
+        <ul className="mb-4">
+          {repos.map((r) => (
+            <li key={r.id} className="flex items-center space-x-2">
+              <input
+                type="checkbox"
+                checked={selected.includes(r.full_name)}
+                onChange={() => toggleSelect(r.full_name)}
+              />
+              <span>{r.full_name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {selected.length > 0 && (
+        <button onClick={bulkDelete} className="bg-red-600 text-white px-4 py-2 rounded">
+          {progress
+            ? `Deleting ${progress.done}/${progress.total}...`
+            : `Delete ${selected.length} Repos`}
+        </button>
+      )}
+
+      {progress && progress.last && (
+        <p className="text-gray-600 mt-2">Last deleted: {progress.last}</p>
+      )}
     </div>
   );
 }
