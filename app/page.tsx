@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { ScrollArea } from "@/components/ui/scroll-area";
+
 import { cn } from "@/lib/utils";
 
 const CLIENT_ID = process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID!;
@@ -153,12 +153,11 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <div className="border-b bg-white">
+    <div className="min-h-screen bg-muted">
+      <div className="border-b bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-16">
-            <h1 className="text-lg font-semibold text-gray-900">Repository Manager</h1>
+            <h1 className="text-lg font-semibold text-foreground">Repository Manager</h1>
             <Button
               variant="ghost"
               onClick={() => {
@@ -174,7 +173,6 @@ export default function Home() {
         </div>
       </div>
 
-      {/* Main content */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
         <div className="flex items-center justify-between mb-6">
           <Button
@@ -186,7 +184,7 @@ export default function Home() {
           </Button>
 
           {repos.length > 0 && (
-            <div className="text-sm text-gray-500">
+            <div className="text-sm text-muted-foreground">
               {filteredAndSortedRepos.length === repos.length
                 ? `${repos.length} repositories`
                 : `${filteredAndSortedRepos.length} of ${repos.length} repositories`
@@ -196,8 +194,8 @@ export default function Home() {
         </div>
 
         {repoError && (
-          <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md">
-            <p className="text-sm text-red-700">{repoError}</p>
+          <div className="mb-4 p-3 bg-destructive/10 border border-destructive/20 rounded-md">
+            <p className="text-sm text-destructive-foreground">{repoError}</p>
           </div>
         )}
 
@@ -209,7 +207,7 @@ export default function Home() {
 
         {repos.length > 0 && (
           <div className="space-y-4">
-            {/* Compact filters */}
+            {/* Filters */}
             <div className="flex items-center gap-3">
               <div className="flex-1">
                 <Input
@@ -257,11 +255,11 @@ export default function Home() {
               </Select>
             </div>
 
-            {/* Select all and repository count */}
+            {/* Select all and count */}
             <div className="flex items-center justify-between">
               {filteredAndSortedRepos.length > 0 && (
                 <div className="flex items-center gap-3">
-                  <span className="text-sm text-gray-500">
+                  <span className="text-sm text-muted-foreground">
                     {selected.filter(repo =>
                       filteredAndSortedRepos.some(f => f.full_name === repo)
                     ).length} of {filteredAndSortedRepos.length} selected
@@ -300,15 +298,16 @@ export default function Home() {
               )}
             </div>
 
-            {/* Repository list with ScrollArea */}
-            <ScrollArea className="h-[600px] rounded-lg border border-gray-200 bg-white">
-              <div className="p-4 space-y-2">
+            {/* Scrollable list */}
+            <div className="relative border rounded-lg bg-background h-[450px]">
+              <div className="absolute inset-0 overflow-y-auto p-4 space-y-2">
                 {filteredAndSortedRepos.map((repo) => (
                   <label
                     key={repo.id}
                     className={cn(
                       "block cursor-pointer transition-all duration-200",
-                      "hover:bg-gray-50 rounded-md p-3"
+                      "hover:bg-muted rounded-md p-3",
+                      selected.includes(repo.full_name) && "!bg-muted"
                     )}
                     htmlFor={`repo-${repo.id}`}
                   >
@@ -318,42 +317,22 @@ export default function Home() {
                         type="checkbox"
                         checked={selected.includes(repo.full_name)}
                         onChange={() => toggleSelect(repo.full_name)}
-                        className="rounded border-gray-300"
+                        className="sr-only"
                       />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
-                          <h3 className="text-sm font-medium text-gray-900 truncate">
+                          <h3 className="text-sm font-medium text-foreground truncate">
                             {repo.full_name}
                           </h3>
                           <Badge variant={repo.private ? "secondary" : "default"} className="text-xs">
                             {repo.private ? 'Private' : 'Public'}
                           </Badge>
                         </div>
-                        <div className="flex items-center gap-4 text-xs text-gray-500">
+                        <div className="flex items-center gap-4 text-xs text-muted-foreground">
                           {repo.language && (
                             <div className="flex items-center gap-1">
                               <div className={cn(
-                                "w-2 h-2 rounded-full bg-gray-500",
-                                {
-                                  "bg-blue-500": repo.language === "TypeScript",
-                                  "bg-yellow-400": repo.language === "JavaScript",
-                                  "bg-pink-500": repo.language === "HTML",
-                                  "bg-purple-500": repo.language === "CSS",
-                                  "bg-blue-600": repo.language === "Python",
-                                  "bg-red-500": repo.language === "Ruby",
-                                  "bg-green-600": repo.language === "Java",
-                                  "bg-orange-500": repo.language === "Rust",
-                                  "bg-cyan-500": repo.language === "Go",
-                                  "bg-indigo-500": repo.language === "PHP",
-                                  "bg-emerald-500": repo.language === "C#",
-                                  "bg-violet-500": repo.language === "C++",
-                                  "bg-sky-500": repo.language === "Swift",
-                                  "bg-rose-500": repo.language === "Kotlin",
-                                  "bg-gray-700": repo.language === "Shell",
-                                  "bg-gray-600": repo.language === "PowerShell",
-                                  "bg-amber-500": repo.language === "Dart",
-                                }
-                              )}></div>
+                                "w-2 h-2 rounded-full bg-muted-foreground")}></div>
                               <span>{repo.language}</span>
                             </div>
                           )}
@@ -370,16 +349,16 @@ export default function Home() {
                   </label>
                 ))}
               </div>
-            </ScrollArea>
+            </div>
           </div>
         )}
 
-        {/* Sticky delete button */}
+
         {selected.length > 0 && (
-          <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 p-4 shadow-lg z-50">
+          <div className="fixed bottom-0 left-0 right-0 bg-background border-t border p-4 shadow-lg z-50">
             <div className="max-w-7xl mx-auto flex items-center justify-between">
               <div className="flex items-center gap-4">
-                <span className="text-sm text-gray-600">
+                <span className="text-sm text-muted-foreground">
                   {selected.length} repository{selected.length !== 1 ? 's' : ''} selected
                 </span>
                 {progress && (
@@ -408,7 +387,7 @@ export default function Home() {
               <div className="max-w-7xl mx-auto mt-2">
                 <p className={cn(
                   "text-sm",
-                  progress.done === progress.total ? "text-green-600 font-medium" : "text-gray-600"
+                  progress.done === progress.total ? "text-green-600 font-medium" : "text-muted-foreground"
                 )}>
                   {progress.done === progress.total
                     ? `Successfully deleted ${progress.total} repositories!`
@@ -420,7 +399,6 @@ export default function Home() {
           </div>
         )}
 
-        {/* Add bottom padding when delete button is visible */}
         {selected.length > 0 && <div className="h-24"></div>}
       </div>
     </div>
