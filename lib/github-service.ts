@@ -1,6 +1,6 @@
 import { generateCodeVerifier, generateCodeChallenge } from './pkce';
 
-export interface Repository {
+export type Repository = {
     id: number;
     name: string;
     full_name: string;
@@ -13,13 +13,13 @@ export interface Repository {
     archived: boolean;
     private: boolean;
     html_url: string;
-}
+};
 
-export interface DeleteProgress {
+export type DeleteProgress = {
     done: number;
     total: number;
     last?: string;
-}
+};
 
 export class GitHubService {
     private clientId: string;
@@ -53,13 +53,13 @@ export class GitHubService {
         window.location.href = url;
     }
 
-    async handleCallback(code: string, state: string): Promise<string | null> {
+    async callback(code: string, state: string): Promise<string | null> {
         const verifier = localStorage.getItem("pkce_verifier");
         if (!verifier) {
             throw new Error("No PKCE verifier found");
         }
 
-        const response = await fetch("/api/auth/github", {
+        const response = await fetch("/api/auth/authorize", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -96,7 +96,8 @@ export class GitHubService {
             throw new Error('No authentication token available');
         }
 
-        const allRepos: Repository[] = [];
+        const repositories: Repository[] = [];
+
         let page = 1;
         let hasMorePages = true;
 
@@ -116,7 +117,7 @@ export class GitHubService {
             }
 
             const data = await res.json();
-            allRepos.push(...data);
+            repositories.push(...data);
 
             const linkHeader = res.headers.get('Link');
             if (linkHeader && linkHeader.includes('rel="next"')) {
@@ -130,7 +131,7 @@ export class GitHubService {
             }
         }
 
-        return allRepos;
+        return repositories;
     }
 
     async delete(
@@ -184,12 +185,20 @@ export class GitHubService {
         await Promise.all(workers);
     }
 
-    isAuthenticated(): boolean {
-        return !!this.token;
-    }
+    async logout(): Promise<void> {
+        const token = this.token;
 
-    logout(): void {
-        this.token = null;
-        localStorage.removeItem("gh_token");
+        try {
+            if (token) {
+                await fetch("/api/auth/revoke", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ token }),
+                });
+            }
+        } finally {
+            this.token = null;
+            localStorage.removeItem("gh_token");
+        }
     }
 } 
