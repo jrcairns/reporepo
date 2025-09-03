@@ -1,19 +1,17 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
-import { GitHubService, type Repository, type DeleteProgress } from "@/lib/github-service";
-import { formatDistance } from "date-fns";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import { GitHubService, type DeleteProgress, type Repository } from "@/lib/github-service";
 import { cn } from "@/lib/utils";
-import { Check, Loader2, Lock, LogOut, X } from "lucide-react";
-import { SelectItemIndicator } from "@radix-ui/react-select";
+import { formatDistance } from "date-fns";
+import { Check, Loader2, Lock, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 
 const CLIENT_ID = process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID!;
-const REDIRECT_URI = "http://localhost:3000/callback";
+const REDIRECT_URI = typeof window !== 'undefined' ? window.location.origin + window.location.pathname : "http://localhost:3000";
 
 interface RepoManagerProps {
     className?: string;
@@ -25,6 +23,7 @@ export function RepoManager({ className }: RepoManagerProps) {
     const [selected, setSelected] = useState<string[]>([]);
     const [progress, setProgress] = useState<DeleteProgress | null>(null);
     const [isLoadingRepos, setIsLoadingRepos] = useState(false);
+    const [isProcessingAuth, setIsProcessingAuth] = useState(false);
     const [repoError, setRepoError] = useState<string | null>(null);
 
     // Filtering and search state
@@ -36,14 +35,44 @@ export function RepoManager({ className }: RepoManagerProps) {
     // Initialize GitHub service
     const githubService = useMemo(() => new GitHubService(CLIENT_ID, REDIRECT_URI), []);
 
-    // load token from localStorage and set it in the service
+    // Handle OAuth callback and load token from localStorage
     useEffect(() => {
-        const t = localStorage.getItem("gh_token");
-        if (t) {
-            setToken(t);
-            githubService.setToken(t);
+        // Check if we're returning from GitHub OAuth
+        const urlParams = new URLSearchParams(window.location.search);
+        const code = urlParams.get('code');
+        const state = urlParams.get('state');
+
+        if (code) {
+            // We're in the OAuth callback flow (state is optional in some OAuth flows)
+            handleOAuthCallback(code, state || '');
+        } else {
+            // Check for existing token
+            const t = localStorage.getItem("gh_token");
+            if (t) {
+                setToken(t);
+                githubService.setToken(t);
+            }
         }
     }, [githubService]);
+
+    const handleOAuthCallback = async (code: string, state: string) => {
+        setIsProcessingAuth(true);
+        try {
+            // Exchange code for token
+            const token = await githubService.handleCallback(code, state);
+            if (token) {
+                setToken(token);
+                githubService.setToken(token);
+                // Clear the URL parameters
+                window.history.replaceState({}, document.title, window.location.pathname);
+            }
+        } catch (error) {
+            console.error('OAuth callback error:', error);
+            setRepoError('Failed to complete authentication. Please try again.');
+        } finally {
+            setIsProcessingAuth(false);
+        }
+    };
 
     const login = async () => {
         await githubService.login();
@@ -145,9 +174,16 @@ export function RepoManager({ className }: RepoManagerProps) {
         return (
             <Card className={cn("max-w-sm w-full h-[450px] flex items-center justify-center", className)}>
                 <CardContent className="text-center">
-                    <Button onClick={login}>
-                        Login with GitHub
-                    </Button>
+                    {isProcessingAuth ? (
+                        <div className="flex flex-col items-center gap-3">
+                            <Loader2 className="animate-spin size-6" />
+                            <p className="text-sm text-muted-foreground">Completing authentication...</p>
+                        </div>
+                    ) : (
+                        <Button onClick={login}>
+                            Login with GitHub
+                        </Button>
+                    )}
                 </CardContent>
             </Card>
         );
@@ -156,8 +192,23 @@ export function RepoManager({ className }: RepoManagerProps) {
     // fetch repos state
     if (!repos.length) {
         return (
-            <Card className={cn("max-w-sm w-full h-[450px] flex items-center justify-center", className)}>
+            <Card className={cn("max-w-sm w-full h-[450px] flex items-center justify-center relative", className)}>
                 <CardContent className="text-center">
+                    <div className="absolute right-0 top-0 -translate-y-1/3 translate-x-1/3">
+                        <Button
+                            variant="secondary"
+                            className="border p-1.5 h-auto w-auto bg-card rounded-full text-muted-foreground hover:text-foreground"
+                            size="icon"
+                            onClick={() => {
+                                githubService.logout();
+                                setToken(null);
+                                setRepos([]);
+                                setSelected([]);
+                            }}
+                        >
+                            <X className="size-3" />
+                        </Button>
+                    </div>
                     <Button
                         onClick={fetchRepos}
                         disabled={isLoadingRepos}
@@ -174,14 +225,14 @@ export function RepoManager({ className }: RepoManagerProps) {
 
     return (
         <Card className={cn(
-            "max-w-sm relative w-full h-[450px] flex flex-col",
+            "max-w-sm relative w-full h-[450px] flex flex-col shadow-none py-4",
             selected.length > 0 && "rounded-b-none border-b-0",
             className)}>
-            <CardContent className="flex flex-col h-full">
+            <CardContent className="flex flex-col h-full px-4">
                 <div className="absolute right-0 top-0 -translate-y-1/3 translate-x-1/3">
                     <Button
                         variant="secondary"
-                        className="border bg-card rounded-full text-muted-foreground hover:text-foreground"
+                        className="border p-1.5 h-auto w-auto bg-card rounded-full text-muted-foreground hover:text-foreground"
                         size="icon"
                         onClick={() => {
                             githubService.logout();
@@ -190,7 +241,7 @@ export function RepoManager({ className }: RepoManagerProps) {
                             setSelected([]);
                         }}
                     >
-                        <X />
+                        <X className="size-3" />
                     </Button>
                 </div>
 
@@ -213,7 +264,7 @@ export function RepoManager({ className }: RepoManagerProps) {
                                 className="h-8 text-xs"
                             />
 
-                            {/* <div className="flex gap-1">
+                            <div className="flex gap-1">
                                 <Select value={typeFilter} onValueChange={(value) => setTypeFilter(value as "all" | "public" | "private")}>
                                     <SelectTrigger className="flex-1">
                                         <SelectValue placeholder="Type" />
@@ -248,7 +299,7 @@ export function RepoManager({ className }: RepoManagerProps) {
                                         <SelectItem value="forks">Forks</SelectItem>
                                     </SelectContent>
                                 </Select>
-                            </div> */}
+                            </div>
                         </div>
 
                         {/* Select all and count */}
@@ -260,7 +311,8 @@ export function RepoManager({ className }: RepoManagerProps) {
                                     ).length} of {filteredAndSortedRepos.length} selected
                                 </span>
                                 <Button
-                                    variant="ghost"
+                                    className="p-0 h-auto"
+                                    variant="link"
                                     size="sm"
                                     onClick={() => {
                                         const filteredRepoNames = filteredAndSortedRepos.map(r => r.full_name);
@@ -295,14 +347,14 @@ export function RepoManager({ className }: RepoManagerProps) {
 
                         {/* Scrollable repos list */}
                         <div className="flex-1 overflow-hidden relative">
-                            <div className="absolute inset-0 overflow-y-auto rounded-md bg-muted border space-y-1 p-1">
+                            <div className="absolute inset-0 overflow-y-auto rounded-md border flex flex-col items-center">
                                 {filteredAndSortedRepos.map((repo) => (
                                     <label
                                         key={repo.id}
                                         className={cn(
-                                            "block cursor-pointer transition-all duration-200 relative",
-                                            "hover:bg-background/20 rounded py-2 px-4",
-                                            selected.includes(repo.full_name) && "!bg-background"
+                                            "block w-full cursor-pointer transition-all duration-200 relative border-b last:border-b-0",
+                                            "hover:bg-background/50 py-2 px-4",
+                                            selected.includes(repo.full_name) && "!bg-muted/50 dark:!bg-background/50"
                                         )}
                                         htmlFor={`repo-${repo.id}`}
                                     >
@@ -315,35 +367,26 @@ export function RepoManager({ className }: RepoManagerProps) {
                                                 className="sr-only"
                                             />
                                             <div className="flex-1 min-w-0">
-                                                <div className="flex items-center gap-2 mb-1">
+                                                <div className="flex items-center gap-2">
                                                     <h4 className="text-xs font-medium text-foreground truncate">
-                                                        {repo.full_name}
+                                                        {repo.name}
                                                     </h4>
                                                     {!!repo.private && (
                                                         <Lock className="size-3" />
                                                     )}
                                                 </div>
-                                                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                                    {repo.language && (
-                                                        <span className="truncate">{repo.language}</span>
-                                                    )}
+                                                <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                                                     <span className="truncate">
                                                         {formatDistance(new Date(repo.updated_at), new Date(), { addSuffix: true })}
                                                     </span>
-                                                    {repo.stargazers_count > 0 && (
-                                                        <span>⭐{repo.stargazers_count}</span>
-                                                    )}
-                                                    {repo.forks_count > 0 && (
-                                                        <span>🍴{repo.forks_count}</span>
-                                                    )}
                                                 </div>
                                             </div>
                                         </div>
                                         <div className={cn(
-                                            "absolute right-4 top-1/2 -translate-y-1/2 bg-secondary border rounded-full p-0.5 opacity-0 transition-opacuty duration-200",
-                                            selected.includes(repo.full_name) && "opacity-100"
+                                            "absolute right-4 top-1/2 -translate-y-1/2 bg-background border rounded-full p-1 opacity-0 transition-all duration-200 scale-95",
+                                            selected.includes(repo.full_name) && "opacity-100 scale-100"
                                         )}>
-                                            <Check className="size-3" />
+                                            <Check className="size-3 text-muted-foreground" />
                                         </div>
                                     </label>
                                 ))}
@@ -354,7 +397,7 @@ export function RepoManager({ className }: RepoManagerProps) {
 
                 {/* Sticky bottom bar for delete actions */}
                 {selected.length > 0 && (
-                    <div className="absolute -inset-x-px top-full bg-card rounded-b-xl border px-6 py-3">
+                    <div className="absolute -inset-x-px top-full bg-card rounded-b-xl border px-4 py-3">
                         <div className="flex items-center gap-2">
                             <Button
                                 variant="outline"

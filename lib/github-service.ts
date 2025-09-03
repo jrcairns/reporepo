@@ -2,6 +2,7 @@ import { generateCodeVerifier, generateCodeChallenge } from './pkce';
 
 export interface Repository {
     id: number;
+    name: string;
     full_name: string;
     stargazers_count: number;
     forks_count: number;
@@ -50,6 +51,45 @@ export class GitHubService {
             )}&scope=delete_repo%20repo&response_type=code&code_challenge=${challenge}&code_challenge_method=S256`;
 
         window.location.href = url;
+    }
+
+    async handleCallback(code: string, state: string): Promise<string | null> {
+        const verifier = localStorage.getItem("pkce_verifier");
+        if (!verifier) {
+            throw new Error("No PKCE verifier found");
+        }
+
+        // Exchange the authorization code for an access token via our API route
+        const response = await fetch("/api/auth/github", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                code,
+                code_verifier: verifier,
+            }),
+        });
+
+        if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            throw new Error(`Failed to exchange code for token: ${errorData.error || response.status}`);
+        }
+
+        const data = await response.json();
+
+        if (data.error) {
+            throw new Error(`OAuth error: ${data.error}`);
+        }
+
+        const token = data.access_token;
+        if (token) {
+            localStorage.setItem("gh_token", token);
+            localStorage.removeItem("pkce_verifier");
+            return token;
+        }
+
+        return null;
     }
 
     async repositories(): Promise<Repository[]> {
