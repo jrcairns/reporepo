@@ -1,4 +1,4 @@
-import { generateCodeVerifier, generateCodeChallenge } from './pkce';
+import { fetchJson, withRetry } from "./github-api";
 
 export type Repository = {
     id: number;
@@ -9,7 +9,7 @@ export type Repository = {
     watchers_count: number;
     pushed_at: string;
     updated_at: string;
-    language: string;
+    language: string | null;
     archived: boolean;
     private: boolean;
     html_url: string;
@@ -21,6 +21,9 @@ export type DeleteProgress = {
     last?: string;
 };
 
+const GITHUB_API_BASE = "https://api.github.com";
+const GITHUB_AUTH_URL = "https://github.com/login/oauth/authorize";
+
 export class GitHubService {
     private clientId: string;
     private redirectUri: string;
@@ -31,7 +34,7 @@ export class GitHubService {
         this.redirectUri = redirectUri;
     }
 
-    setToken(token: string) {
+    setToken(token: string | null) {
         this.token = token;
     }
 
@@ -39,166 +42,193 @@ export class GitHubService {
         return this.token;
     }
 
-    async login(): Promise<void> {
-        const verifier = generateCodeVerifier();
-        const challenge = await generateCodeChallenge(verifier);
-        localStorage.setItem("pkce_verifier", verifier);
-
-        const url =
-            `https://github.com/login/oauth/authorize?` +
-            `client_id=${this.clientId}&redirect_uri=${encodeURIComponent(
-                this.redirectUri
-            )}&scope=delete_repo%20repo&response_type=code&code_challenge=${challenge}&code_challenge_method=S256`;
-
-        window.location.href = url;
+    isAuthenticated(): boolean {
+        return !!this.token;
     }
 
-    async callback(code: string, state: string): Promise<string | null> {
-        const verifier = localStorage.getItem("pkce_verifier");
-        if (!verifier) {
-            throw new Error("No PKCE verifier found");
+    async login(generateCodeVerifier: () => string, generateCodeChallenge: (v: string) => Promise<string>) {
+        const verifier = generateCodeVerifier();
+        const challenge = await generateCodeChallenge(verifier);
+        try {
+            localStorage.setItem("pkce_verifier", verifier);
+        } catch {
         }
 
-        const response = await fetch("/api/auth/authorize", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-                code,
-                code_verifier: verifier,
-            }),
+        const params = new URLSearchParams({
+            client_id: this.clientId,
+            redirect_uri: this.redirectUri,
+            scope: "repo delete_repo",
+            response_type: "code",
+            code_challenge: challenge,
+            code_challenge_method: "S256",
         });
 
-        if (!response.ok) {
-            const errorData = await response.json().catch(() => ({}));
-            throw new Error(`Failed to exchange code for token: ${errorData.error || response.status}`);
+        window.location.href = `${GITHUB_AUTH_URL}?${params.toString()}`;
+    }
+
+    async callback(code: string, code_verifierFromStorage?: string): Promise<string | null> {
+        const verifier = code_verifierFromStorage ?? localStorage.getItem("pkce_verifier") ?? null;
+        if (!verifier) throw new Error("Missing PKCE verifier");
+
+        const res = await fetchJson<{ access_token?: string; error?: string }>(
+            "/api/auth/authorize",
+            {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ code, code_verifier: verifier }),
+            }
+        );
+
+        if ((res as any).error) {
+            throw new Error(String((res as any).error));
         }
 
-        const data = await response.json();
-
-        if (data.error) {
-            throw new Error(`OAuth error: ${data.error}`);
-        }
-
-        const token = data.access_token;
+        const token = (res as any).access_token as string | undefined;
         if (token) {
-            localStorage.setItem("gh_token", token);
+            this.setToken(token);
+            try {
+                localStorage.setItem("gh_token", token);
+            } catch {
+            }
             localStorage.removeItem("pkce_verifier");
             return token;
         }
-
         return null;
     }
 
-    async repositories(): Promise<Repository[]> {
-        if (!this.token) {
-            throw new Error('No authentication token available');
+    async revoke(): Promise<void> {
+        const token = this.token ?? localStorage.getItem("gh_token");
+        if (!token) return;
+
+        await fetchJson("/api/auth/revoke", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token }),
+        })
+
+        this.setToken(null);
+        try {
+            localStorage.removeItem("gh_token");
+        } catch {
         }
+    }
+
+    async listRepositories(): Promise<Repository[]> {
+        if (!this.token) throw new Error("No authentication token available");
 
         const repositories: Repository[] = [];
-
         let page = 1;
-        let hasMorePages = true;
 
-        while (hasMorePages) {
-            const res = await fetch(
-                `https://api.github.com/user/repos?affiliation=owner&per_page=100&page=${page}`,
-                {
-                    headers: { Authorization: `token ${this.token}` },
-                }
-            );
+        while (true) {
+            const url = `${GITHUB_API_BASE}/user/repos?affiliation=owner&per_page=100&page=${page}`;
+            const res = await fetch(url, {
+                headers: { Authorization: `token ${this.token}` },
+            });
 
             if (!res.ok) {
                 if (res.status === 403) {
-                    throw new Error('Rate limit exceeded or insufficient permissions');
+                    throw new Error("Rate limit exceeded or insufficient permissions");
                 }
-                throw new Error(`HTTP error! status: ${res.status}`);
+                throw new Error(`Failed to fetch repos: ${res.status} ${res.statusText}`);
             }
 
-            const data = await res.json();
+            const data = (await res.json()) as Repository[];
             repositories.push(...data);
 
-            const linkHeader = res.headers.get('Link');
+            const linkHeader = res.headers.get("Link");
             if (linkHeader && linkHeader.includes('rel="next"')) {
                 page++;
             } else {
-                hasMorePages = false;
+                break;
             }
 
-            if (hasMorePages) {
-                await new Promise(resolve => setTimeout(resolve, 200));
-            }
+            await new Promise((r) => setTimeout(r, 200));
         }
 
         return repositories;
     }
 
-    async delete(
-        repos: string[],
+    async deleteRepositories(
+        fullNames: string[],
         concurrency = 5,
-        onProgress?: (progress: DeleteProgress) => void
+        onProgress?: (p: DeleteProgress) => void
     ): Promise<void> {
-        if (!this.token) {
-            throw new Error('No authentication token available');
-        }
+        if (!this.token) throw new Error("No authentication token available");
 
-        let completed = 0;
-        const queue = [...repos];
+        // TESTING: Simulate deletion without actually deleting repos
+        // Remove this block when ready for production
+        if (process.env.NODE_ENV === 'development') {
+            console.log('🧪 TESTING MODE: Simulating repository deletion...');
 
-        const worker = async () => {
-            while (queue.length) {
-                const repo = queue.shift();
-                if (!repo) break;
+            let completed = 0;
+            const queue = [...fullNames];
 
-                let attempt = 0;
-                let success = false;
+            const worker = async () => {
+                while (queue.length) {
+                    const repo = queue.shift();
+                    if (!repo) break;
 
-                while (!success && attempt < 3) {
-                    attempt++;
-                    try {
-                        const res = await fetch(`https://api.github.com/repos/${repo}`, {
-                            method: "DELETE",
-                            headers: { Authorization: `token ${this.token}` },
-                        });
+                    // Simulate API call delay (0.5 to 2 seconds)
+                    const delay = Math.random() * 1500 + 500;
+                    await new Promise(resolve => setTimeout(resolve, delay));
 
-                        if (res.ok) {
-                            success = true;
-                        } else if (res.status === 403 || res.status === 429) {
-                            const retryAfter = Number(res.headers.get("Retry-After") ?? 5);
-                            await new Promise((r) => setTimeout(r, retryAfter * 1000));
-                        } else {
-                            throw new Error(`Failed to delete ${repo}: ${res.status}`);
-                        }
-                    } catch (err) {
-                        console.error(`Error deleting ${repo}, attempt ${attempt}`, err);
-                        await new Promise((r) => setTimeout(r, attempt * 1000));
+                    // Simulate occasional failures (10% chance)
+                    if (Math.random() < 0.1) {
+                        console.log(`🧪 Simulated failure for ${repo}`);
+                        // Simulate retry delay
+                        await new Promise(resolve => setTimeout(resolve, 1000));
+                        // Retry and succeed
+                        await new Promise(resolve => setTimeout(resolve, 500));
+                        console.log(`🧪 Simulated retry success for ${repo}`);
                     }
+
+                    completed++;
+                    onProgress?.({ done: completed, total: fullNames.length, last: repo });
                 }
+            };
 
-                completed++;
-                onProgress?.({ done: completed, total: repos.length, last: repo });
-            }
-        };
+            // Create workers based on concurrency setting
+            const workers = Array.from({ length: concurrency }, () => worker());
+            await Promise.all(workers);
 
-        const workers = Array.from({ length: concurrency }, () => worker());
-        await Promise.all(workers);
-    }
-
-    async logout(): Promise<void> {
-        const token = this.token;
-
-        try {
-            if (token) {
-                await fetch("/api/auth/revoke", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ token }),
-                });
-            }
-        } finally {
-            this.token = null;
-            localStorage.removeItem("gh_token");
+            console.log('🧪 TESTING MODE: Simulation complete!');
+            return;
         }
+
+        // const queue = [...fullNames];
+        // let completed = 0;
+        // const total = fullNames.length;
+
+        // const worker = async () => {
+        //     while (true) {
+        //         const repo = queue.shift();
+        //         if (!repo) return;
+
+        //         try {
+        //             await withRetry(async () => {
+        //                 const res = await fetch(`${GITHUB_API_BASE}/repos/${repo}`, {
+        //                     method: "DELETE",
+        //                     headers: { Authorization: `token ${this.token}` },
+        //                 });
+
+        //                 if (res.ok) return;
+
+        //                 if (res.status === 403 || res.status === 429) {
+        //                     const retryAfter = Number(res.headers.get("Retry-After") ?? 5);
+        //                     throw new Error(`Rate limited: retry after ${retryAfter}s`);
+        //                 }
+
+        //                 throw new Error(`Failed to delete ${repo}: ${res.status}`);
+        //             }, 3, 700);
+        //         } catch (err) {
+        //         } finally {
+        //             completed++;
+        //             onProgress?.({ done: completed, total, last: repo });
+        //         }
+        //     }
+        // };
+
+        // const workers = Array.from({ length: Math.max(1, concurrency) }, () => worker());
+        // await Promise.all(workers);
     }
-} 
+}
